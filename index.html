@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Troka Highway - ULTRA REALISM MODE</title>
+<style>
+body { margin: 0; overflow: hidden; background: #000; font-family: 'Segoe UI', sans-serif; }
+
+/* --- UI JUEGO --- */
+#ui-container {
+display: none;
+position: absolute; top: 20px; right: 40px; text-align: right; pointer-events: none; z-index: 10;
+}
+.hud-label { color: #fff; font-size: 12px; letter-spacing: 2px; font-weight:bold; text-transform: uppercase; text-shadow: 0 2px 4px rgba(0,0,0,0.8); }
+#score {
+font-family: 'Impact', sans-serif; font-size: 60px; color: #fff;
+text-shadow: 0 4px 10px rgba(0,0,0,0.5); margin: 0; line-height: 1; font-style: italic;
+}
+#money-display {
+font-family: 'Courier New', monospace; font-size: 35px; color: #ffd700;
+text-shadow: 0 2px 5px #000; margin-top: 5px; font-weight: bold;
+}
+#speed-info { font-family: 'Courier New', monospace; font-size: 18px; color: #00ff00; margin-top: 5px; font-weight: bold; text-shadow: 0 0 5px #00ff00; }
+
+/* --- CINEMATICA DE TEXTO --- */
+#intro-overlay {
+display: none;
+position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+background: #000; z-index: 100;
+align-items: center; justify-content: center;
+}
+#intro-text-container {
+width: 80%;
+text-align: left;
+}
+#intro-text {
+font-size: 32px;
+font-weight: bold;
+color: #fff;
+font-family: 'Courier New', monospace;
+text-transform: uppercase;
+line-height: 1.5;
+border-right: 10px solid #00ff00;
+white-space: pre-wrap;
+text-shadow: 0 0 10px rgba(255,255,255,0.5);
+}
+
+/* --- MENU TIENDA --- */
+#shop-menu {
+position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+background: linear-gradient(to bottom, #1a1a1a, #000); z-index: 50; display: flex; flex-direction: column;
+align-items: center; justify-content: center; color: white;
+}
+h1 { font-size: 60px; color: #fff; text-shadow: 0 0 20px #0ff; margin-bottom: 10px; text-transform: uppercase; font-style: italic; letter-spacing: -2px; }
+
+.car-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; max-width: 900px; }
+.car-card {
+background: #222; border: 1px solid #444; padding: 15px; text-align: center;
+border-radius: 4px; cursor: pointer; transition: 0.2s;
+}
+.car-card:hover { transform: translateY(-5px); background: #333; border-color: #fff; }
+.car-card.selected { border-color: #0ff; box-shadow: 0 0 15px rgba(0, 255, 255, 0.3); background: #1a2a2a; }
+.car-card.locked { opacity: 0.4; pointer-events: none; }
+
+#playBtn {
+margin-top: 30px; padding: 15px 60px; font-size: 24px; background: #ff0055;
+color: white; border: none; border-radius: 2px; cursor: pointer;
+box-shadow: 0 0 30px #ff0055; font-weight: 900; text-transform: uppercase; letter-spacing: 2px;
+transition: 0.2s;
+}
+#playBtn:hover { transform: scale(1.05); background: #ff4477; box-shadow: 0 0 50px #ff0055; }
+
+/* --- GAME OVER --- */
+#game-over {
+display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+background: rgba(10, 10, 10, 0.95); color: white; padding: 50px; border: 2px solid #ff0000;
+box-shadow: 0 0 100px rgba(255,0,0,0.5); text-align: center; z-index: 60;
+}
+</style>
+
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+
+<div id="shop-menu">
+<h1>Troka Simulator<br><span style="font-size:20px; color:#aaa; font-style:normal;">Ultra Graphics Edition</span></h1>
+<div style="font-family:monospace; font-size:20px; color:#ffd700; margin-bottom:20px;">FONDOS: $<span id="menuMoney">0</span></div>
+<div class="car-grid" id="carGrid"></div>
+<button id="playBtn">INICIAR OPERACIÓN</button>
+</div>
+
+<div id="intro-overlay">
+<div id="intro-text-container">
+<div id="intro-text"></div>
+</div>
+</div>
+
+<div id="ui-container">
+<div class="hud-label">DISTANCIA</div>
+<div id="score">0</div>
+<div id="money-display">$ <span id="gameMoney">0</span></div>
+<div id="speed-info">VEL: <span id="speedDisplay">0</span> KM/H</div>
+</div>
+
+<div id="game-over">
+<h1 style="color: #ff0000; font-size: 40px; margin:0;">CAPTURADO</h1>
+<p style="color:#aaa; margin-top:10px;">La plaza se calentó.</p>
+<p style="font-size:24px; color:#ffd700;">Ganaste: $<span id="roundMoney">0</span></p>
+<button id="restartBtn" style="background:#fff; color:#000; border:none; padding:10px 30px; font-weight:bold; cursor:pointer; margin-top:20px;">REINTENTAR</button>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+
+// --- CONFIGURACIÓN Y DATOS ---
+let totalMoney = parseInt(localStorage.getItem('trokaMoney')) || 0;
+let selectedCarId = localStorage.getItem('trokaSelected') || 'default';
+let unlockedCars = JSON.parse(localStorage.getItem('trokaUnlocked')) || ['default'];
+
+const CAR_CATALOG = [
+{ id: 'default', name: 'La Cheyenne', price: 0, color: 0xcccccc },
+{ id: 'chalino', name: 'Nieves de Enero', price: 100, color: 0x8B4513 },
+{ id: 'vicente', name: 'El Rey', price: 250, color: 0x111111 },
+{ id: 'jefe', name: 'El Mencho', price: 1000, color: 0x003300 },
+{ id: 'kirk', name: 'La Patrona (Oro)', price: 5000, color: 0xFFD700 }
+];
+
+// --- SISTEMA DE MENÚ ---
+function updateMenu() {
+document.getElementById('menuMoney').innerText = totalMoney;
+const grid = document.getElementById('carGrid');
+grid.innerHTML = '';
+CAR_CATALOG.forEach(car => {
+const div = document.createElement('div');
+const isUnlocked = unlockedCars.includes(car.id);
+const isSelected = selectedCarId === car.id;
+div.className = `car-card ${isUnlocked ? '' : 'locked'} ${isSelected ? 'selected' : ''}`;
+div.innerHTML = `
+<div style="font-weight:bold; font-size:14px; color:#fff;">${car.name}</div>
+<div style="font-size:12px; color:#aaa;">${isUnlocked ? 'EN GARAJE' : '$' + car.price}</div>
+<div style="width:100%; height:4px; background:#${car.color.toString(16)}; margin-top:10px; box-shadow:0 0 5px #${car.color.toString(16)};"></div>
+`;
+div.onclick = () => {
+if (isUnlocked) {
+selectedCarId = car.id;
+localStorage.setItem('trokaSelected', selectedCarId);
+updateMenu();
+} else if (totalMoney >= car.price) {
+totalMoney -= car.price;
+unlockedCars.push(car.id);
+selectedCarId = car.id;
+localStorage.setItem('trokaMoney', totalMoney);
+localStorage.setItem('trokaUnlocked', JSON.stringify(unlockedCars));
+localStorage.setItem('trokaSelected', selectedCarId);
+updateMenu();
+}
+};
+grid.appendChild(div);
+});
+}
+updateMenu();
+
+// --- ESCENA 3D "HD" ---
+const scene = new THREE.Scene();
+// Niebla densa para realismo y ocultar el horizonte
+scene.background = new THREE.Color(0x87CEEB);
+scene.fog = new THREE.FogExp2(0x87CEEB, 0.015);
+
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 1000);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap; // Sombras suaves
+renderer.toneMapping = THREE.ACESFilmicToneMapping; // Color cinematográfico
+renderer.toneMappingExposure = 1.0;
+document.body.appendChild(renderer.domElement);
+
+// --- ILUMINACIÓN AVANZADA ---
+const ambientLight = new THREE.AmbientLight(0xffffff, 0.6); // Luz base fuerte
+scene.add(ambientLight);
+
+const sunLight = new THREE.DirectionalLight(0xffffff, 1.5);
+sunLight.position.set(50, 100, 50);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.width = 2048; // Sombras HD
+sunLight.shadow.mapSize.height = 2048;
+sunLight.shadow.camera.near = 0.5;
+sunLight.shadow.camera.far = 500;
+sunLight.shadow.camera.left = -100;
+sunLight.shadow.camera.right = 100;
+sunLight.shadow.camera.top = 100;
+sunLight.shadow.camera.bottom = -100;
+scene.add(sunLight);
+
+// --- MATERIALES REUTILIZABLES ---
+const asphaltMat = new THREE.MeshStandardMaterial({ color: 0x333333, roughness: 0.8 });
+const lineMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+const grassMat = new THREE.MeshStandardMaterial({ color: 0x2d4c1e, roughness: 1.0 });
+const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4d3319, roughness: 1.0 });
+const leafMat = new THREE.MeshStandardMaterial({ color: 0x1e3f15, roughness: 0.8 });
+
+// --- CONSTRUCTOR DE COCHES (HIGH POLY SIMULADO) ---
+function createVehicle(color, isPolice = false) {
+const group = new THREE.Group();
+
+const paintMat = new THREE.MeshStandardMaterial({
+color: isPolice ? 0x111111 : color,
+roughness: 0.1, // Muy brillante
+metalness: 0.7,
+envMapIntensity: 1.0
+});
+const glassMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0, metalness: 0.9, transparent: true, opacity: 0.9 });
+const chromeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1, roughness: 0 });
+
+// Chasis principal (más detallado usando escalas)
+const body = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.8, 5.5), paintMat);
+body.position.y = 0.8;
+body.castShadow = true;
+body.receiveShadow = true;
+group.add(body);
+
+// Cabina
+const cabin = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.7, 2.5), paintMat);
+cabin.position.set(0, 1.5, -0.2);
+cabin.castShadow = true;
+group.add(cabin);
+
+// Parabrisas (simulado)
+const windShield = new THREE.Mesh(new THREE.BoxGeometry(2.12, 0.6, 1.5), glassMat);
+windShield.position.set(0, 1.55, -0.2);
+group.add(windShield);
+
+// Parrilla Frontal Cromada
+const grill = new THREE.Mesh(new THREE.BoxGeometry(2.25, 0.6, 0.1), chromeMat);
+grill.position.set(0, 0.8, 2.76);
+group.add(grill);
+
+// Luces
+const lightGeo = new THREE.BoxGeometry(0.4, 0.25, 0.1);
+const hl1 = new THREE.Mesh(lightGeo, new THREE.MeshBasicMaterial({color: 0xffffff}));
+const hl2 = new THREE.Mesh(lightGeo, new THREE.MeshBasicMaterial({color: 0xffffff}));
+hl1.position.set(-0.7, 0.9, 2.8);
+hl2.position.set(0.7, 0.9, 2.8);
+group.add(hl1, hl2);
+
+// Luces traseras
+const tl1 = new THREE.Mesh(lightGeo, new THREE.MeshBasicMaterial({color: 0xff0000}));
+const tl2 = new THREE.Mesh(lightGeo, new THREE.MeshBasicMaterial({color: 0xff0000}));
+tl1.position.set(-0.7, 0.9, -2.76);
+tl2.position.set(0.7, 0.9, -2.76);
+group.add(tl1, tl2);
+
+// Policías
+if(isPolice) {
+// Barra de luces
+const bar = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.15, 0.3), new THREE.MeshStandardMaterial({color: 0x111111}));
+bar.position.set(0, 1.9, -0.2);
+group.add(bar);
+
+const lr = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.15, 0.3), new THREE.MeshBasicMaterial({color: 0xff0000}));
+lr.position.set(-0.4, 1.9, -0.2);
+lr.userData = { isSiren: true, color: 'red' };
+group.add(lr);
+
+const lb = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.15, 0.3), new THREE.MeshBasicMaterial({color: 0x0000ff}));
+lb.position.set(0.4, 1.9, -0.2);
+lb.userData = { isSiren: true, color: 'blue' };
+group.add(lb);
+}
+
+// Llantas (Cilindros rotados para verse redondos)
+const wheelGeo = new THREE.CylinderGeometry(0.45, 0.45, 0.5, 24);
+const wheelMat = new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 0.9 });
+const rimGeo = new THREE.CylinderGeometry(0.25, 0.25, 0.52, 12);
+
+const positions = [
+{x:-1.1, z:1.6}, {x:1.1, z:1.6}, // Front
+{x:-1.1, z:-1.6}, {x:1.1, z:-1.6} // Rear
+];
+
+positions.forEach(pos => {
+const w = new THREE.Mesh(wheelGeo, wheelMat);
+w.rotation.z = Math.PI/2;
+w.position.set(pos.x, 0.45, pos.z);
+w.castShadow = true;
+
+// Estilo Tumbada (Camber)
+if(!isPolice) w.rotation.x = 0.08;
+
+const rim = new THREE.Mesh(rimGeo, chromeMat);
+rim.rotation.z = Math.PI/2;
+rim.position.copy(w.position);
+if(!isPolice) rim.rotation.x = 0.08;
+
+group.add(w, rim);
+});
+
+return group;
+}
+
+function createTree() {
+const group = new THREE.Group();
+// Tronco
+const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.5, 2, 6), trunkMat);
+trunk.position.y = 1;
+trunk.castShadow = true;
+group.add(trunk);
+// Hojas (Conos apilados)
+const l1 = new THREE.Mesh(new THREE.ConeGeometry(2, 4, 8), leafMat);
+l1.position.y = 3;
+l1.castShadow = true;
+const l2 = new THREE.Mesh(new THREE.ConeGeometry(1.5, 3, 8), leafMat);
+l2.position.y = 4.5;
+l2.castShadow = true;
+group.add(l1, l2);
+return group;
+}
+
+// --- MUNDO INFINITO ---
+const road = new THREE.Mesh(new THREE.PlaneGeometry(20, 1000), asphaltMat);
+road.rotation.x = -Math.PI/2;
+road.receiveShadow = true;
+scene.add(road);
+
+const terrain = new THREE.Mesh(new THREE.PlaneGeometry(500, 1000), grassMat);
+terrain.rotation.x = -Math.PI/2;
+terrain.position.y = -0.05;
+terrain.receiveShadow = true;
+scene.add(terrain);
+
+// --- LOGICA DE JUEGO ---
+let player, policeSquad;
+let props = []; // Arboles, lineas, etc
+let enemies = [];
+let coins = [];
+let speed = 0;
+let score = 0;
+let sessionMoney = 0;
+let frame = 0;
+let targetX = 0;
+let gameState = 'MENU'; // MENU, CINEMATIC, PLAYING, GAMEOVER
+
+// Inicializar Mundo
+function initWorld() {
+// Limpiar
+props.forEach(p => scene.remove(p));
+enemies.forEach(e => scene.remove(e));
+coins.forEach(c => scene.remove(c));
+if(player) scene.remove(player);
+if(policeSquad) scene.remove(policeSquad);
+props = []; enemies = []; coins = [];
+
+// Generar Arboles Iniciales (Bosque Denso)
+for(let i=0; i<80; i++) {
+const tree = createTree();
+const side = Math.random() > 0.5 ? 1 : -1;
+tree.position.set(
+(Math.random() * 40 + 12) * side,
+0,
+-Math.random() * 400 + 50
+);
+// Escala aleatoria para variedad
+const s = Math.random() * 0.5 + 0.8;
+tree.scale.set(s,s,s);
+scene.add(tree);
+props.push(tree);
+}
+
+// Generar Lineas Carretera
+for(let i=0; i<40; i++) {
+const line = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 4), lineMat);
+line.rotation.x = -Math.PI/2;
+line.position.set(0, 0.02, -i * 10);
+scene.add(line);
+props.push(line);
+}
+
+// Jugador
+const carData = CAR_CATALOG.find(c => c.id === selectedCarId) || CAR_CATALOG[0];
+player = createVehicle(carData.color);
+scene.add(player);
+
+// Policias
+policeSquad = new THREE.Group();
+const p1 = createVehicle(0x000000, true); p1.position.set(-4, 0, 8);
+const p2 = createVehicle(0x000000, true); p2.position.set(4, 0, 8);
+policeSquad.add(p1, p2);
+scene.add(policeSquad);
+}
+
+// --- SISTEMA DE CINEMÁTICA ---
+const introString = `> CONECTANDO...\n> UBICACIÓN: SINALOA - DURANGO\n> OBJETO: TROKA BLINDADA\n> ALERTA: NIVEL MÁXIMO\n\n( rezio pariente ay que pelarnos que ya vienen los puercos subete a la mamalona y pelate perro ay ay )`;
+
+function typeWriter(text, i, fn) {
+if (i < text.length) {
+document.getElementById("intro-text").textContent += text.charAt(i);
+// Sonido de teclado randomizado (simulado visualmente con parpadeo)
+setTimeout(() => typeWriter(text, i + 1, fn), 30);
+} else {
+setTimeout(fn, 1500);
+}
+}
+
+document.getElementById('playBtn').onclick = () => {
+document.getElementById('shop-menu').style.display = 'none';
+document.getElementById('intro-overlay').style.display = 'flex';
+document.getElementById("intro-text").textContent = "";
+
+// Paso 1: Texto
+typeWriter(introString, 0, () => {
+// Paso 2: Cinemática 3D
+document.getElementById('intro-overlay').style.display = 'none';
+initWorld();
+gameState = 'CINEMATIC';
+frame = 0;
+
+// Cámara cinematográfica (baja y cerca)
+camera.position.set(0, 3, 15);
+camera.lookAt(0, 1, 0);
+
+setTimeout(() => {
+// Paso 3: Jugar
+gameState = 'PLAYING';
+scene.remove(policeSquad); // Se quedan atrás
+document.getElementById('ui-container').style.display = 'block';
+speed = 0.5; // Velocidad inicial
+}, 4500);
+});
+};
+
+// --- CONTROLES ---
+document.addEventListener('keydown', (e) => {
+if(gameState !== 'PLAYING') return;
+if(e.key === 'ArrowLeft' && targetX > -6) targetX -= 6;
+if(e.key === 'ArrowRight' && targetX < 6) targetX += 6;
+});
+
+document.getElementById('restartBtn').onclick = () => {
+document.getElementById('game-over').style.display = 'none';
+document.getElementById('shop-menu').style.display = 'flex';
+totalMoney += sessionMoney;
+localStorage.setItem('trokaMoney', totalMoney);
+updateMenu();
+gameState = 'MENU';
+};
+
+// --- BUCLE PRINCIPAL ---
+function animate() {
+requestAnimationFrame(animate);
+frame++;
+const time = Date.now() * 0.005;
+
+if(gameState === 'CINEMATIC') {
+// Movimiento dramático
+player.position.y = Math.sin(time*2) * 0.05;
+policeSquad.children.forEach((p, i) => {
+p.position.y = Math.sin(time*2 + i) * 0.05;
+// Luces patrulla
+if(frame % 10 === 0) {
+p.children.forEach(c => { if(c.userData.isSiren) c.visible = !c.visible; });
+}
+});
+// Mover suelo
+props.forEach(p => {
+p.position.z += 0.8;
+if(p.position.z > 20) p.position.z -= 400; // Loop simple
+});
+return;
+}
+
+if(gameState === 'PLAYING') {
+score++;
+speed += 0.0005;
+
+// UI
+document.getElementById('score').innerText = Math.floor(score/10) + " m";
+document.getElementById('speedDisplay').innerText = Math.floor(speed * 200);
+
+// Física Jugador
+player.position.x += (targetX - player.position.x) * 0.1;
+player.rotation.z = (player.position.x - targetX) * 0.03; // Inclinación
+player.rotation.y = (targetX - player.position.x) * 0.02;
+player.position.y = Math.sin(time*3) * 0.03; // Vibración motor
+
+// Generación de Entorno (Props)
+props.forEach(p => {
+p.position.z += speed;
+if(p.position.z > 20) {
+p.position.z = -300; // Reciclar al fondo
+// Si es árbol, aleatorizar posición lateral de nuevo
+if(p.geometry.type === 'CylinderGeometry') {
+const side = Math.random() > 0.5 ? 1 : -1;
+p.position.x = (Math.random() * 40 + 12) * side;
+}
+}
+});
+
+// Spawn Enemigos/Monedas
+if(frame % Math.floor(100/speed) === 0) {
+const lane = [-6, 0, 6][Math.floor(Math.random()*3)];
+if(Math.random() > 0.3) {
+// Enemigo
+const enemy = createVehicle(Math.random() * 0xffffff);
+enemy.position.set(lane, 0, -300);
+enemy.rotation.y = Math.PI; // Mirando de frente
+scene.add(enemy);
+enemies.push(enemy);
+} else {
+// Moneda (Cubo dorado simple)
+const coin = new THREE.Mesh(new THREE.CylinderGeometry(0.5,0.5,0.1,16), new THREE.MeshStandardMaterial({color:0xffd700, metalness:1, roughness:0.2}));
+coin.rotation.x = Math.PI/2;
+coin.position.set(lane, 1, -300);
+scene.add(coin);
+coins.push(coin);
+}
+}
+
+// Lógica Enemigos
+for(let i = enemies.length-1; i>=0; i--) {
+let e = enemies[i];
+e.position.z += speed + 0.2; // Vienen hacia ti
+if(e.position.z > 20) { scene.remove(e); enemies.splice(i,1); }
+
+// Colisión (Caja simple)
+if(Math.abs(e.position.z - player.position.z) < 4 && Math.abs(e.position.x - player.position.x) < 2) {
+gameState = 'GAMEOVER';
+document.getElementById('roundMoney').innerText = sessionMoney;
+document.getElementById('game-over').style.display = 'block';
+}
+}
+
+// Lógica Monedas
+for(let i = coins.length-1; i>=0; i--) {
+let c = coins[i];
+c.position.z += speed;
+c.rotation.z += 0.1;
+if(Math.abs(c.position.z - player.position.z) < 2 && Math.abs(c.position.x - player.position.x) < 2) {
+sessionMoney += 50;
+document.getElementById('gameMoney').innerText = sessionMoney;
+scene.remove(c); coins.splice(i,1);
+}
+}
+}
+
+renderer.render(scene, camera);
+}
+animate();
+
+// Responsive
+window.addEventListener('resize', () => {
+camera.aspect = window.innerWidth / window.innerHeight;
+camera.updateProjectionMatrix();
+renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
